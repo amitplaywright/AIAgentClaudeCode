@@ -25,3 +25,10 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+
+# Playwright artifacts (generated on each run — not source-controlled)
+playwright-report/
+test-results/
+
+# Claude Code temporary workspace files
+.claude_temp/

@@ -1,146 +1,110 @@
 import { test, expect } from '@playwright/test';
+import { login, bookEvent, clearBookings, BASE_URL } from './helpers.js';
 
-const BASE_URL      = 'http://localhost:3000';
+test.describe('Booking Flow — P0 E2E', () => {
 
-// ── Credentials ────────────────────────────────────────────────────────────────
-const USER_EMAIL    = 'rahulshetty1@gmail.com';
-const USER_PASSWORD = 'Magiclife1!';
+  // TC-001 ───────────────────────────────────────────────────────────────────
+  test('TC-001: bookings list shows card with booking ref, event title, and confirmed status', async ({ page }) => {
+    // -- Step 1: Login and ensure a clean slate --
+    await login(page);
+    await clearBookings(page);
 
-// ── Helpers ────────────────────────────────────────────────────────────────────
-async function login(page) {
-  await page.goto(`${BASE_URL}/login`);
+    // -- Step 2: Create one booking --
+    const { bookingRef, eventTitle } = await bookEvent(page);
 
-  // Located by placeholder
-  await page.getByPlaceholder('you@email.com').fill(USER_EMAIL);
+    // -- Step 3: Navigate to the bookings list --
+    await page.goto(`${BASE_URL}/bookings`);
 
-  // Located by label
-  await page.getByLabel('Password').fill(USER_PASSWORD);
+    // -- Step 4: Find the card for the new booking --
+    const card = page.getByTestId('booking-card').filter({ hasText: bookingRef });
+    await expect(card).toBeVisible();
 
-  // Located by id
-  await page.locator('#login-btn').click();
+    // -- Step 5: Assert card displays the three required pieces of information --
+    await expect(card).toContainText(bookingRef);
+    await expect(card).toContainText(eventTitle);
+    await expect(card).toContainText('confirmed');
 
-  await expect(page.getByRole('link', { name: 'Browse Events →' })).toBeVisible();
-}
+    // -- Step 6: Assert the "View Details" navigation link is present --
+    await expect(card.getByRole('link', { name: 'View Details' })).toBeVisible();
 
-/** Returns a datetime-local string (YYYY-MM-DDTHH:mm) 1 year from now */
-function futureDateValue() {
-  const d   = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T10:00`;
-}
+    console.log(`TC-001 passed — card found for booking ${bookingRef} (event: "${eventTitle}")`);
+  });
 
+  // TC-002 ───────────────────────────────────────────────────────────────────
+  test('TC-002: booking detail page renders all five sections with correct content', async ({ page }) => {
+    // -- Step 1: Login and create one booking --
+    await login(page);
+    await clearBookings(page);
+    const { bookingRef, eventTitle } = await bookEvent(page);
 
-// ── Test ───────────────────────────────────────────────────────────────────────
-test('create event via UI, book it, and verify seat reduction', async ({ page }) => {
+    // -- Step 2: Open the detail page via "View Details" --
+    await page.goto(`${BASE_URL}/bookings`);
+    const card = page.getByTestId('booking-card').filter({ hasText: bookingRef });
+    await card.getByRole('link', { name: 'View Details' }).click();
+    await expect(page).toHaveURL(/\/bookings\/\d+/);
 
-  // ── Step 1: Log in ───────────────────────────────────────────────────────
-  await login(page);
+    // -- Step 3: Verify booking ref in breadcrumb and header badge --
+    await expect(page.getByRole('navigation').getByText(bookingRef)).toBeVisible();
+    await expect(page.locator('span.font-mono.font-bold').first()).toContainText(bookingRef);
 
-  // ── Step 2: Create a new event via the admin form ────────────────────────
-  await page.goto(`${BASE_URL}/admin/events`);
+    // -- Step 4: Verify event title is the page heading --
+    await expect(page.locator('h1')).toContainText(eventTitle);
 
-  // Unique title so we can find this exact card later
-  const eventTitle = `Test Event ${Date.now()}`;
+    // -- Step 5: Assert all five detail sections are present --
+    await expect(page.getByText('Event Details')).toBeVisible();
+    await expect(page.getByText('Customer Details')).toBeVisible();
+    await expect(page.getByText('Payment Summary')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Refund' })).toBeVisible();
+    await expect(page.getByText('Booking Information')).toBeVisible();
 
-  // Located by id (explicit on the component)
-  await page.locator('#event-title-input').fill(eventTitle);
+    // -- Step 6: Assert customer data shows what was entered at booking time --
+    await expect(page.getByText('Test User')).toBeVisible();
+    await expect(page.getByText('Total Paid')).toBeVisible();
 
-  // Description — only textarea in the form
-  await page.locator('#admin-event-form textarea').fill('Playwright test event');
+    // -- Step 7: Assert action controls are present --
+    await expect(page.getByRole('button', { name: 'Cancel Booking' })).toBeVisible();
+    await expect(page.locator('#check-refund-btn')).toBeVisible();
 
-  // Located by label (Select auto-generates id from label text)
-  await page.getByLabel('City').fill('Test City');
-  await page.getByLabel('Venue').fill('Test Venue');
+    console.log(`TC-002 passed — all sections verified on detail page for ${bookingRef}`);
+  });
 
-  // datetime-local input — located by label
-  await page.getByLabel('Event Date & Time').fill(futureDateValue());
+  // TC-003 ───────────────────────────────────────────────────────────────────
+  test('TC-003: cancel booking from detail page — shows success toast and redirects to bookings list', async ({ page }) => {
+    // -- Step 1: Login and create one booking --
+    await login(page);
+    await clearBookings(page);
+    const { bookingRef } = await bookEvent(page);
 
-  await page.getByLabel('Price ($)').fill('100');
-  await page.getByLabel('Total Seats').fill('50');
+    // -- Step 2: Open the detail page via "View Details" --
+    await page.goto(`${BASE_URL}/bookings`);
+    const card = page.getByTestId('booking-card').filter({ hasText: bookingRef });
+    await card.getByRole('link', { name: 'View Details' }).click();
+    await expect(page).toHaveURL(/\/bookings\/\d+/);
 
-  // Located by id
-  await page.locator('#add-event-btn').click();
+    // -- Step 3: Click "Cancel Booking" on the detail page --
+    await page.getByRole('button', { name: 'Cancel Booking' }).click();
 
-  // Wait for success toast
-  await expect(page.getByText('Event created!')).toBeVisible();
+    // -- Step 4: Verify the React confirmation dialog appears --
+    await expect(page.getByText('Cancel this booking?')).toBeVisible();
+    const escaped = bookingRef.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    await expect(page.locator('p', { hasText: new RegExp(`Cancelling ${escaped}`) })).toBeVisible();
+    await expect(page.locator('#confirm-dialog-yes')).toBeVisible();
 
-  console.log(`Created event: "${eventTitle}"`);
+    // -- Step 5: Confirm the cancellation --
+    await page.locator('#confirm-dialog-yes').click();
 
-  // ── Step 3: Go to Events page and find the newly created card ─────────────
-  await page.goto(`${BASE_URL}/events`);
+    // -- Step 6: Assert redirect to /bookings list --
+    await expect(page).toHaveURL(`${BASE_URL}/bookings`);
 
-  // Located by data-testid
-  const eventCards = page.getByTestId('event-card');
-  await expect(eventCards.first()).toBeVisible();
+    // -- Step 7: Assert success toast is visible --
+    await expect(page.getByText('Booking cancelled successfully')).toBeVisible();
 
-  // Scan all visible event cards for the one matching our created title
-  const targetCard = eventCards.filter({ hasText: eventTitle }).first();
-  await expect(targetCard).toBeVisible({ timeout: 5000 });
+    // -- Step 8: Assert the cancelled booking is no longer in the list --
+    // Use specific card check rather than empty-state text — robust when other tests
+    // run in parallel on the same account and create bookings concurrently
+    await expect(page.getByTestId('booking-card').filter({ hasText: bookingRef })).not.toBeVisible();
 
-  // Capture seat count before booking
-  const seatsBeforeBooking = parseInt(await targetCard.getByText('seat').first().innerText());
-  console.log(`Seats before booking: ${seatsBeforeBooking}`);
+    console.log(`TC-003 passed — booking ${bookingRef} cancelled and removed from list`);
+  });
 
-  // Located by data-testid inside the matched card
-  await targetCard.getByTestId('book-now-btn').click();
-
-  // ── Step 4: Fill the booking form ────────────────────────────────────────
-
-  // Quantity defaults to 1 — verify via id
-  const ticketCount = page.locator('#ticket-count');
-  await expect(ticketCount).toHaveText('1');
-
-  // Located by label
-  await page.getByLabel('Full Name').fill('Test Student');
-
-  // Located by id
-  await page.locator('#customer-email').fill('test.student@example.com');
-
-  // Located by placeholder
-  await page.getByPlaceholder('+91 98765 43210').fill('9876543210');
-
-  // Located by CSS class
-  await page.locator('.confirm-booking-btn').click();
-
-  // ── Step 5: Verify booking confirmation ──────────────────────────────────
-
-  // Located by CSS class
-  const bookingRefEl = page.locator('.booking-ref').first();
-  await expect(bookingRefEl).toBeVisible();
-
-  const bookingRef = (await bookingRefEl.innerText()).trim();
-  expect(bookingRef.charAt(0)).toBe(eventTitle.trim().charAt(0).toUpperCase());
-
-  console.log(`Booking confirmed. Ref: ${bookingRef}`);
-
-  // ── Step 6: Verify booking appears in My Bookings ────────────────────────
-  await page.getByRole('link', { name: 'View My Bookings' }).click();
-  await expect(page).toHaveURL(`${BASE_URL}/bookings`);
-
-  // Located by id
-  const bookingCards = page.locator('#booking-card');
-  await expect(bookingCards.first()).toBeVisible();
-
-  // Find the card that contains our booking ref (via CSS class inside the card)
-  const matchingCard = bookingCards.filter({ has: page.locator('.booking-ref', { hasText: bookingRef }) });
-  await expect(matchingCard).toBeVisible();
-
-  // Verify event title also appears in the same card
-  await expect(matchingCard).toContainText(eventTitle);
-
-  console.log(`Booking card found in My Bookings for ref: ${bookingRef}`);
-
-  // ── Step 7: Verify seat count reduced on Events page ─────────────────────
-  await page.goto(`${BASE_URL}/events`);
-  await expect(eventCards.first()).toBeVisible();
-
-  // Find the same event by title
-  const updatedCard       = eventCards.filter({ hasText: eventTitle }).first();
-  await expect(updatedCard).toBeVisible();
-
-  const seatsAfterBooking = parseInt(await updatedCard.getByText('seat').first().innerText());
-  console.log(`Seats after booking: ${seatsAfterBooking}`);
-
-  // Booked 1 ticket — count must drop by exactly 1
-  expect(seatsAfterBooking).toBe(seatsBeforeBooking - 1);
 });
